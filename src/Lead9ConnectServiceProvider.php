@@ -11,14 +11,20 @@ class Lead9ConnectServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bind(
-            Manager::class,
-            fn () => new Manager(config('lead9connect.endpoint'))
-        );
+        $this->app->singleton(Client::class, function ($app): Client {
+            return new Client(
+                $app['config']->get('lead9connect.endpoint'),
+                $app['config']->get('lead9connect.apikey'),
+                $app['log'],
+                $app['cache.store'],
+            );
+        });
     }
 
     /**
      * Bootstrap any package services.
+     *
+     * @example php artisan vendor:publish --tag=config
      */
     public function boot(): void
     {

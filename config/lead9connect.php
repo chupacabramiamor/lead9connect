@@ -1,5 +1,6 @@
 <?php
 
 return [
-	'endpoint' => env('LEAD9_PROJECT_ENDPOINT'),
+	'endpoint' => getenv('LEAD9_PROJECT_ENDPOINT'),
+    'apikey' => getenv('LEAD9_PROJECT_APIKEY'),
 ];

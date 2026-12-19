@@ -1,55 +1,43 @@
 <?php
 namespace Chupacabramiamor\Lead9Connect;
 
-abstract class AbstractCommand
+use JsonSerializable;
+
+abstract class AbstractCommand implements JsonSerializable
 {
-    protected string $method = 'POST';
+    protected $sensitiveFields = ['password'];
 
-    protected array $data = [];
+    abstract public function payload(): array;
 
-    public function __construct(array $data = []) {
-        $this->data = array_merge($this->initialData(), $data);
-    }
-
-    public static function initialData(): array
+    public function getName(): string
     {
-        return [];
-    }
-
-    public static function hasFailed($contents): bool
-    {
-        return empty($contents->success);
-    }
-
-    public static function getErrorMessage($contents = null): ?string
-    {
-        return $contents->message ?? $contents->error ?? null;
+        $segments = explode("\\", static::class);
+        return lcfirst(end($segments));
     }
 
     public function getMethod(): string
     {
-        return $this->method;
+        return "POST";
     }
 
-    public function getCommandName(): string
+    public function getResponseClass(): string
     {
-        $segments = explode('\\', static::class);
-        return lcfirst(end($segments));
+        return BaseResponse::class;
     }
 
-    public function getData(): array
+    public function jsonSerialize(): array
     {
-        return $this->data;
-    }
+        $payload = $this->payload();
 
-    public function verify(): bool
-    {
-        return true;
-    }
+        foreach ($this->sensitiveFields as $field) {
+            if (array_key_exists($field, $payload)) {
+                $payload[$field] = str_repeat('*', strlen($payload[$field]));
+            }
+        }
 
-    /** @deprecated */
-	public function hasFailure($contents): bool
-	{
-		return empty($contents->success);
-	}
+        return [
+            'command' => $this->getName(),
+            'payload' => $payload,
+        ];
+    }
 }
