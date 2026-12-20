@@ -1,109 +1,120 @@
+# Lead9Connect
 
-### Встановлення та налаштування
+Laravel-пакет для виклику команд API Lead9.
 
-`composer require chupacabramiamor/lead9connect`
+## Встановлення та налаштування
 
-Після встановлення, за бажаннями можна опубліквати деякі ресурси
-
-`php artisan vendor:publish --provider="Chupacabramiamor\Lead9Connect\Lead9ConnectServiceProvider"`
-
-Команди, внутрішньо мають вигляд конфігурації того що з мини має робити менеджер при їх використанні.
-Додаткові можливості команди мають бути ідентифіковані за допомогою внутрішніх інтерфейсів та їх реалізацією.
-
-### Реалізація команд
-
-Приклад звичайної порожньої команди
-
+```bash
+composer require chupacabramiamor/lead9connect
+php artisan vendor:publish --tag=config
 ```
+
+Публікація створює `config/lead9connect.php` з параметрами `endpoint` та `apikey`. Їхні значення беруться зі змінних оточення `LEAD9_PROJECT_ENDPOINT` і `LEAD9_PROJECT_APIKEY`.
+
+## Створення команди
+
+Команда успадковується від `AbstractCommand` і реалізує `payload()`. Назва команди API автоматично формується з короткої назви класу: наприклад, `Register` стане `register`.
+
+```php
+<?php
+
 namespace App\Integrations\Lead9Connect\Commands;
 
 use Chupacabramiamor\Lead9Connect\AbstractCommand;
 
 final class Register extends AbstractCommand
 {
+    public function __construct(
+        private string $msisdn,
+    ) {}
+
+    public function payload(): array
+    {
+        return [
+            'msisdn' => $this->msisdn,
+        ];
+    }
 }
 ```
 
-Приклад використання додаткової можливості, який одночасно показує роботу з точкою входу.
-Ця точка є ключем в об'єкті відповіді, значення якого встановлюється як контент на виході виконання команди менеджером
+За замовчуванням запит надсилається методом `POST`, а клас відповіді — `BaseResponse`. За потреби команду можна налаштувати власними реалізаціями `getMethod()` і `getResponseClass()`.
 
+## Виклик команди
+
+Отримайте `Client` через Laravel-контейнер і передайте йому екземпляр команди:
+
+```php
+use App\Integrations\Lead9Connect\Commands\Register;
+use Chupacabramiamor\Lead9Connect\Client;
+
+$response = app(Client::class)->call(new Register('+380501234567'));
+
+$success = $response->get('success');
+$contents = $response->contents();
 ```
-use Chupacabramiamor\Lead9Connect\Contracts\UsePointer;
-...
-public function pointer(): string
+
+`BaseResponse::get($key, $default)` читає значення за ключем із підтримкою крапкової нотації. `contents()` повертає всі дані відповіді.
+
+Команду також можна викликати статично, додавши трейт `ExecutesCommand`. Аргументи масиву `$params` передаються конструктору команди в тому ж порядку:
+
+```php
+use Chupacabramiamor\Lead9Connect\Concerns\ExecutesCommand;
+
+final class Register extends AbstractCommand
 {
-    return 'data';
+    use ExecutesCommand;
+
+    // payload() та конструктор як у прикладі вище
 }
+
+$response = Register::call(['+380501234567']);
 ```
 
-Можливості кешування. Кешування використовується з пакету Laravel, зі сховищем сконфігурованим за замовченням.
-В прикладі наведено використання кешу з ключем gifts та строком життя в 28 днів
+## Кешування
 
-```
+Команда може реалізувати `UseCache`. Відповідь зберігається у кеші Laravel за ключем і TTL, які повертають відповідні методи:
+
+```php
 use Chupacabramiamor\Lead9Connect\Contracts\UseCache;
-...
-public function getCacheKey(): string
+
+final class Gifts extends AbstractCommand implements UseCache
 {
-    return 'gifts';
-}
-
-public function getCacheTtl(): ?int
-{
-    return 28 * 24 * 3600;
-}
-```
-
-Можливість перевизначення контенту відповіді
-
-```
-use Chupacabramiamor\Lead9Connect\Contracts\ReplaceResponseData;
-...
-public function replace($input): mixed
-{
-    $result = [];
-
-    foreach ($input as $order) {
-        $result[] = [ ... ];
+    public function payload(): array
+    {
+        return [];
     }
 
-    return $result;
+    public function getCacheKey(): string
+    {
+        return 'gifts';
+    }
+
+    public function getCacheTtl(): ?int
+    {
+        return 28 * 24 * 60 * 60;
+    }
 }
 ```
 
-### Використання менеджеру для виконання команд
+Щоб примусово оновити кеш і виконати новий запит, передайте `true` другим аргументом `Client::call()` або другим аргументом статичного `call()`:
 
-Першим аргументом є клас команди, який потрібно виконати, другим - параметри з якими команда відправляється у вигляді запиту. Третім аргументом методу `execute` встановлюються флаги, які відповідають за попередню обробку данних перед запитом або після отримання відповіді.
-В прикладі представлений DROP_CACHE, який використовується для скидання кешу (якщо в команді він задіяний)
-
+```php
+$response = app(Client::class)->call(new Gifts(), forceCacheRefresh: true);
+// або
+$response = Gifts::call([], true);
 ```
-$user = $manager->execute(Profile::class, $data, Profile::DROP_CACHE);
-```
 
-Кастомізація тексту помилки. Для такої кастомізації можна обійтись статичним текстом або використувати відповідь із серверу у вигляді контенту ($contents)
+## Відповідь та помилки
 
-```
-public static function getErrorMessage($contents = null): ?string
+Успішна відповідь API повертається як `BaseResponse`. Якщо тіло відповіді порожнє або поле `success` не є істинним, пакет кидає `Exceptions\OperationException`. Ідентифікатор запиту можна отримати через `getRequestId()`.
+
+Команда може змінити клас обгортки відповіді:
+
+```php
+public function getResponseClass(): string
 {
-    return 'Сталася внутрішня помилка. Почекайте будь ласочка та спробуйте ще раз пізніше';
+    return MyResponse::class;
 }
 ```
 
-```
-public static function getErrorMessage($contents = null): ?string
-{
-    $result = [
-        'msgtype1' => 'A',
-        'msgtype2' => 'B',
-    ];
-
-    return $result[$contents->msgtype];
-}
-```
-Також можна використати і параметри, які надсилатимуться менеджером в запиті
-
-```
-public static function getErrorMessage($contents = null): ?string
-{
-    return "Помилка при оброці номеру {$this->data['msisdn']}";
-}
-```
+`UsePointer` і `ReplaceResponseData` залишилися в пакеті для сумісності зі старим API; поточний `Client` ці інтерфейси не обробляє. Обробляйте потрібну структуру відповіді через власний клас відповіді або після виклику.
